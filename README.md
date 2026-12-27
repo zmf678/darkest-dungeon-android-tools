@@ -22,7 +22,7 @@
 2. **PC 端 Python 3.10+ 环境**：
    - 安装依赖：`pip install -r dd-steam-converter\requirements.txt`；
    - （强烈推荐）从 [ARM astc-encoder Releases](https://github.com/ARM-software/astc-encoder/releases) 下载 `astcenc-avx2.exe`（或 `astcenc`）放入 `dd-steam-converter\bin\` 或系统 `PATH`，可将贴图压缩画质提升至 51–55 dB PSNR（接近无损）；
-   - （可选）在系统 `PATH` 中安装 `ffmpeg`，用于将 Steam 过场视频 `.ogv` 转码为移动端兼容格式。
+   - 过场视频优先使用系统 `ffmpeg` 转码。依赖中的 `imageio-ffmpeg` 也可提供编码器。缺少编码器且基础包中没有对应视频时，转换会停止并保留原包。
 3. **（可选）Android 源码构建环境**：仅当您需要自行修改并编译 `app/` 启动器源码时，才需要 JDK 21、Android SDK 36 与 Gradle。
 
 ### 快速使用流程
@@ -32,6 +32,7 @@
    python dd-steam-converter\run.py convert --output "dist\dd_assets.pak"
    python dd-steam-converter\run.py verify "dist\dd_assets.pak"
    ```
+   如果 v2.3.2 在启动画面结束后返回启动器，请先用新版转换器复查旧包。旧版校验可能漏掉缺失的启动文件和视频。若检查失败，请重新转换并导入，详见[启动闪退排查](dd-steam-converter/README.md#启动画面后返回启动器)。
 2. **（可选）打包个人 Steam 存档与创意工坊 Mod**：
    ```powershell
    python dd-steam-converter\run.py migrate --output "dist\steam-migration.zip"

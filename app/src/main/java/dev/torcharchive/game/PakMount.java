@@ -12,11 +12,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Enumeration;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -34,7 +32,7 @@ public final class PakMount {
     private static final String MANIFEST_ENTRY = "assets/nx/pak-manifest.json";
 
     public static final class PakInfo {
-        public final String mode; // A1_BUNDLED, A2_EXTERNAL_PAK, UNPACKED_DIR, MISSING
+        public final String mode; // A1_BUNDLED, A2_EXTERNAL_PAK, UNPACKED_DIR, INVALID, MISSING
         public final boolean ready;
         public final String path;
         public final long bytes;
@@ -96,44 +94,40 @@ public final class PakMount {
      * Called directly from NxActivity.onCreate() before NxActivity.nxApk(zipPath, nxDir).
      */
     public static String resolvePakPath(Context context) {
-        String apkPath = context.getApplicationInfo().sourceDir;
-        if (hasBundledNx(apkPath)) {
-            Log.i(TAG, "PakMount: using A1 bundled APK assets");
-            return apkPath;
+        PakInfo info = inspect(context);
+        if (!info.ready) {
+            mountError(context, info.detail);
+            return null;
         }
-        String custom = GameArchive.state(context).getString(KEY_CUSTOM_PAK, "");
-        if (!custom.isEmpty()) {
-            File f = new File(custom);
-            if (isValidPakFile(f)) {
-                Log.i(TAG, "PakMount: mounting custom pak " + f.getAbsolutePath());
-                return f.getAbsolutePath();
-            }
-        }
-        try {
-            File def = defaultPakFile(context);
-            if (isValidPakFile(def)) {
-                Log.i(TAG, "PakMount: mounting external pak " + def.getAbsolutePath());
-                return def.getAbsolutePath();
-            }
-        } catch (Throwable err) {
-            Log.w(TAG, "PakMount: defaultPakFile lookup failed", err);
-        }
-        Log.w(TAG, "PakMount: no valid external dd_assets.pak found, falling back to APK path");
-        return apkPath;
+        // NxActivity.data() locates the unpacked directory after inspecting the thin APK.
+        return "UNPACKED_DIR".equals(info.mode) ? context.getApplicationInfo().sourceDir : info.path;
+    }
+
+    /** Called with the count returned by nxApk, before NxActivity starts the game. */
+    public static boolean mountReady(Context context, int count) {
+        if (count > 0 || "UNPACKED_DIR".equals(inspect(context).mode)) return true;
+        mountError(context, "游戏未能挂载资源。请用新版 PC 转换器校验 dd_assets.pak 后重新导入。");
+        return false;
+    }
+
+    private static void mountError(Context context, String detail) {
+        Log.w(TAG, "PakMount: " + detail);
+        android.widget.Toast.makeText(context, detail, android.widget.Toast.LENGTH_LONG).show();
     }
 
     public static PakInfo inspect(Context context) {
         String apkPath = context.getApplicationInfo().sourceDir;
+        PakInfo rejected = null;
         if (hasBundledNx(apkPath)) {
-            PakInfo bundled = inspectZip(new File(apkPath), "A1_BUNDLED");
-            if (bundled.ready) return bundled;
+            rejected = inspectZip(new File(apkPath), "A1_BUNDLED");
+            if (rejected.ready) return rejected;
         }
         String custom = GameArchive.state(context).getString(KEY_CUSTOM_PAK, "");
         if (!custom.isEmpty()) {
             File customFile = new File(custom);
             if (customFile.isFile()) {
-                PakInfo info = inspectZip(customFile, "A2_EXTERNAL_PAK");
-                if (info.ready) return info;
+                rejected = inspectZip(customFile, "A2_EXTERNAL_PAK");
+                if (rejected.ready) return rejected;
             }
         }
         File def;
@@ -150,6 +144,7 @@ public final class PakMount {
             return new PakInfo("UNPACKED_DIR", true, unpacked.getAbsolutePath(), 0, 0,
                     "unpacked", "", Collections.emptyList(), "已检测到解包目录模式 Android/media/.../nx/");
         }
+        if (rejected != null) return rejected;
         return new PakInfo("MISSING", false, def.getAbsolutePath(), 0, 0, "", "",
                 Collections.emptyList(), "未找到数据包。请将 PC 生成的 dd_assets.pak 导入或推送到：" + def.getAbsolutePath());
     }
@@ -163,12 +158,15 @@ public final class PakMount {
             long copied = 0;
             try (FileOutputStream out = new FileOutputStream(temp)) {
                 int n;
-                while ((n = in.read(buf)) > 0) {
+                while ((n = in.read(buf)) != -1) {
                     out.write(buf, 0, n);
                     copied += n;
                     if (cb != null) cb.onProgress(copied, expectedBytes);
                 }
                 out.getFD().sync();
+            }
+            if (expectedBytes > 0 && copied != expectedBytes) {
+                throw new IOException("数据包复制长度不符，已保留原文件。");
             }
             PakInfo check = inspectZip(temp, "A2_EXTERNAL_PAK");
             if (!check.ready) {
@@ -194,28 +192,15 @@ public final class PakMount {
         }
     }
 
-    private static boolean isValidPakFile(File f) {
-        if (f == null || !f.isFile() || f.length() < 1024 * 1024) return false;
-        try (ZipFile zip = new ZipFile(f)) {
-            return zip.getEntry(EXES_ENTRY) != null && zip.getEntry(ROMFS_FILELIST) != null;
-        } catch (IOException ignored) {
-            return false;
-        }
-    }
-
     private static PakInfo inspectZip(File file, String mode) {
         try (ZipFile zip = new ZipFile(file)) {
-            ZipEntry exes = zip.getEntry(EXES_ENTRY);
-            ZipEntry fl = zip.getEntry(ROMFS_FILELIST);
-            if (exes == null || fl == null) {
-                return new PakInfo("MISSING", false, file.getAbsolutePath(), file.length(), 0,
-                        "", "", Collections.emptyList(), "缺少 assets/nx/exefs/main 或 romfs/filelist.csv");
-            }
-            int nxCount = 0;
-            Enumeration<? extends ZipEntry> all = zip.entries();
-            while (all.hasMoreElements()) {
-                ZipEntry entry = all.nextElement();
-                if (!entry.isDirectory() && entry.getName().startsWith("assets/nx/")) nxCount++;
+            int nxCount;
+            try {
+                nxCount = PakChecks.check(file, zip);
+            } catch (IOException invalid) {
+                return new PakInfo("INVALID", false, file.getAbsolutePath(), file.length(), 0,
+                        "", "", Collections.emptyList(), invalid.getMessage()
+                        + "\n请用新版 PC 转换器重新生成 dd_assets.pak 并导入。");
             }
             String ver = "";
             String builtAt = "";

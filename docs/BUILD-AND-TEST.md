@@ -15,7 +15,7 @@
   pip install -r dd-steam-converter\requirements.txt
   ```
   - （强烈推荐）从 ARM 官方 `astc-encoder` Release 下载 `astcenc-avx2.exe` 放入 `dd-steam-converter\bin\`（或加入 `PATH`），可将贴图画质拉满至 51–55 dB PSNR；未安装时自动回落至内置 NumPy ASTC 4×4 编码器。
-  - （可选）安装 `ffmpeg` 到系统 `PATH`，用于转换 Steam 过场视频 `.ogv`。
+  - Steam 过场视频使用系统 `ffmpeg` 或依赖中的 `imageio-ffmpeg`。缺少编码器和对应基础视频时会停止转换。
 - **Android 源码编译工具**（仅修改 `app/` 源码重编时需要）：JDK 21、Android SDK（`compileSdk 36`）、Gradle。
 - **正版游戏目录**：本机已安装的 Steam 正版《暗黑地牢》目录（支持自动探测，也可通过 `--steam-dir` 显式指定）。
 
@@ -48,7 +48,7 @@ python dd-steam-converter\run.py detect
 # 2. 从正版 Steam 资源转换生成单文件数据包 dd_assets.pak（ZIP_STORED + ASTC 4x4 + 自动重建清单）
 python dd-steam-converter\run.py convert --output "dist\dd_assets.pak"
 
-# 3. 逐条目校验 dd_assets.pak 压缩方式与清单字节数精确匹配
+# 3. 校验 ZIP32、压缩方式、启动资源、DLC 覆盖范围、清单字节数及 CRC
 python dd-steam-converter\run.py verify "dist\dd_assets.pak"
 
 # 4. 打包 Steam 存档（自动将 Steam Mod 标识转为本地 mod）及关联创意工坊 Mod
@@ -70,8 +70,16 @@ python -m unittest discover -s dd-steam-converter\tests -v
 - 当本机存在 Steam `profile_0` 时，执行全目录二进制 DSON 无损往返校验与 `Steam → mod` 转换校验；
 - `dds_encoder` 的 ASTC 4×4 块级精确编码验证；
 - `migration`、`save_editor`（钱包/英雄嵌套 DSON/饰品/建筑/原始字段）与 `content_modifier` 端到端测试。
+- [test_pak_runtime.py](../dd-steam-converter/tests/test_pak_runtime.py) 覆盖缺失启动资源、视频转码、DLC 映射、孤立补丁、ZIP64、CRC 和失败时保留旧包。
 
 ### 3.2 Java 主机端校验（`game-patch/test/`）
+
+在仓库根目录运行启动器的数据包检查，无需连接设备。最后一个参数可省略，也可以传入多个待检数据包。
+
+```powershell
+javac -encoding UTF-8 -d build/pak-check app/src/main/java/dev/torcharchive/game/PakChecks.java game-patch/test/dev/torcharchive/game/PakChecksTest.java
+java -cp build/pak-check dev.torcharchive.game.PakChecksTest dist/dd_assets.pak
+```
 
 可在 JDK 21 下编译 [app/src/main/java/dev/torcharchive/game/](../app/src/main/java/dev/torcharchive/game) 与测试类运行：
 - [DsonCodecCheck.java](../game-patch/test/dev/torcharchive/game/DsonCodecCheck.java)：真实二进制 `persist.game.json` 无损往返、`Steam → mod` 与排序修改校验；

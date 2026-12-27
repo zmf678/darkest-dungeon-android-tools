@@ -54,6 +54,7 @@ import java.util.concurrent.Executors;
 
 import dev.torcharchive.game.DisplayConfig;
 import dev.torcharchive.game.ModBridge;
+import dev.torcharchive.game.NxProcessControl;
 import dev.torcharchive.game.PakMount;
 import dev.torcharchive.game.SaveEditor;
 
@@ -93,6 +94,7 @@ public final class MainActivity extends Activity implements ModifierSection.Host
     private LiveArchive.DisplayInfo displayInfo;
     private PakMount.PakInfo pakInfo;
     private boolean gameRunning;
+    private String gameExitDetail = "";
     private String automaticStatus = "";
     private boolean observing;
     private final ContentObserver captureObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
@@ -175,7 +177,7 @@ public final class MainActivity extends Activity implements ModifierSection.Host
         });
     }
 
-    private record LiveSnapshot(PakMount.PakInfo pak, boolean running,
+    private record LiveSnapshot(PakMount.PakInfo pak, boolean running, String exitDetail,
                                 LiveArchive.History history, List<LiveArchive.GameMod> mods,
                                 List<LiveArchive.SlotMods> slots, List<SaveEditor.SlotSummary> summaries,
                                 LiveArchive.DisplayInfo display,
@@ -204,12 +206,15 @@ public final class MainActivity extends Activity implements ModifierSection.Host
             dispErr = readable(ex);
         }
         modifierSection.refreshSync();
-        return new LiveSnapshot(pak, running, history, fetchedMods, fetchedSlots, fetchedSummaries, fetchedDisplay, modErr, dispErr);
+        String exitDetail = running ? "" : NxProcessControl.lastExitDetail(this);
+        return new LiveSnapshot(pak, running, exitDetail, history, fetchedMods, fetchedSlots,
+                fetchedSummaries, fetchedDisplay, modErr, dispErr);
     }
 
     private void applyLiveSnapshot(LiveSnapshot snap) {
         pakInfo = snap.pak;
         gameRunning = snap.running;
+        gameExitDetail = snap.exitDetail;
         automatic = snap.history.entries();
         automaticStatus = snap.history.status();
         gameMods = snap.mods;
@@ -418,7 +423,7 @@ public final class MainActivity extends Activity implements ModifierSection.Host
             sp.setMarginEnd(dp(8));
             top.addView(stopBtn, sp);
         }
-        top.addView(button(gameRunning ? "切换回游戏" : "开始游戏", true, this::openGame));
+        top.addView(button(gameRunning ? "切换回游戏" : "开始游戏", true, () -> openGame(false)));
         return top;
     }
 
@@ -525,10 +530,14 @@ public final class MainActivity extends Activity implements ModifierSection.Host
         if (!pak.dlcs.isEmpty()) {
             add(launchCard, type("已含 DLC：" + String.join(" / ", pak.dlcs), 12, GOLD, Typeface.DEFAULT), 6);
         }
+        if (!gameExitDetail.isEmpty()) {
+            add(launchCard, type("上次游戏异常退出，系统记录为" + gameExitDetail
+                    + "。反馈问题时请附上此信息。", 13, ERROR, Typeface.DEFAULT), 8);
+        }
 
         LinearLayout primaryRow = horizontal();
         weighted(primaryRow, button(pak.ready ? "点亮火把 · 开始游戏" : "先导入 dd_assets.pak", true, () -> {
-            if (pak.ready) openGame();
+            if (pak.ready) openGame(false);
             else pickFile(PAK_FILE);
         }), true);
         weighted(primaryRow, button("导入 Steam 迁移包", false, () -> pickFile(MIGRATION_ZIP)), false);
@@ -889,9 +898,7 @@ public final class MainActivity extends Activity implements ModifierSection.Host
             if (i < presetsList.size() - 1) list.addView(rule());
         }
         add(resBlock, list, 10);
-        add(resBlock, button("保存并重启游戏", true, () -> {
-            live.restartGame();
-        }), 12);
+        add(resBlock, button("保存并重启游戏", true, () -> openGame(true)), 12);
         add(block, resBlock, 18);
         return block;
     }
@@ -1100,7 +1107,7 @@ public final class MainActivity extends Activity implements ModifierSection.Host
         }, snap -> {
             applyLiveSnapshot(snap);
             if (launch) {
-                live.launchGame();
+                openGame(false);
             } else {
                 noteRestore = true;
                 message("已更新 " + slot.label() + "（启用 " + result.size() + " 个模组，原档已快照）。");
@@ -1275,7 +1282,7 @@ public final class MainActivity extends Activity implements ModifierSection.Host
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
         lp.setMarginStart(dp(10));
         row.addView(message, lp);
-        if (noteRestore) row.addView(button("启动游戏", false, this::openGame));
+        if (noteRestore) row.addView(button("启动游戏", false, () -> openGame(false)));
         return row;
     }
 
@@ -1559,17 +1566,22 @@ public final class MainActivity extends Activity implements ModifierSection.Host
         return null;
     }
 
-    private void openGame() {
-        PakMount.PakInfo pak = pakInfo != null ? pakInfo : live.pakInfo();
-        if (!pak.ready) {
-            error("尚未检测到游戏数据包 (dd_assets.pak)。请先在「启动」页导入数据包，或通过 ADB 推送到 Android/media/" + getPackageName() + "/dd_assets.pak。");
-            return;
-        }
-        try {
-            live.launchGame();
-        } catch (Exception err) {
-            error("无法拉起游戏进程（请确认是否已执行 thin-shell 合包构建）：" + err.getMessage());
-        }
+    private void openGame(boolean restart) {
+        // The media directory can change while the launcher is open. Check
+        // before stopping an existing session, including display/mod restarts.
+        perform("正在检查游戏数据包…", live::pakInfo, pak -> {
+            pakInfo = pak;
+            if (!pak.ready) {
+                error(pak.detail);
+                return;
+            }
+            try {
+                if (restart) live.restartGame();
+                else live.launchGame();
+            } catch (Exception err) {
+                error("无法拉起游戏进程（请确认是否已执行 thin-shell 合包构建）：" + err.getMessage());
+            }
+        });
     }
 
     private void updateLists() {
@@ -1610,8 +1622,7 @@ public final class MainActivity extends Activity implements ModifierSection.Host
     }
 
     @Override public void launchOrRestartGame() {
-        if (gameRunning) live.restartGame();
-        else openGame();
+        openGame(gameRunning);
     }
 
     @Override public View makeButton(String text, boolean primary, Runnable onClick) {

@@ -22,7 +22,7 @@
 2. **PC Python 3.10+ Environment**:
    - Install dependencies: `pip install -r dd-steam-converter\requirements.txt`
    - *(Strongly recommended)* Download `astcenc-avx2.exe` (or `astcenc`) from [ARM astc-encoder Releases](https://github.com/ARM-software/astc-encoder/releases) and place it in `dd-steam-converter\bin\` or your system `PATH` for near-lossless 51–55 dB PSNR texture quality.
-   - *(Optional)* Install `ffmpeg` in your `PATH` to transcode `.ogv` cutscenes for mobile playback.
+   - Cutscene conversion uses `ffmpeg` on your `PATH` or the installed `imageio-ffmpeg` dependency. If neither an encoder nor a matching base video is available, conversion stops and preserves the previous package.
 3. ***(Optional)* Android Build Toolchain**: Only required if you want to modify and recompile the Android launcher source under `app/` (JDK 21, Android SDK 36, Gradle).
 
 ### Quick Workflow
@@ -32,6 +32,7 @@
    python dd-steam-converter\run.py convert --output "dist\dd_assets.pak"
    python dd-steam-converter\run.py verify "dist\dd_assets.pak"
    ```
+   If v2.3.2 returns to the launcher after the splash screen, check your existing package with the updated converter. Older checks could miss omitted startup files and movies. If verification fails, rebuild and import the package. Installing the APK alone cannot restore missing assets.
 2. ***(Optional)* Package your Steam saves & Workshop mods**:
    ```powershell
    python dd-steam-converter\run.py migrate --output "dist\steam-migration.zip"

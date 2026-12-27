@@ -101,7 +101,7 @@ if ctk is not None:
                     msg = fn()
                     self.after(0, lambda: self.status_var.set(msg or "完成"))
                 except Exception as exc:
-                    self.after(0, lambda: (self.status_var.set("失败"), messagebox.showerror("错误", str(exc))))
+                    self.after(0, lambda detail=str(exc): (self.status_var.set("失败"), messagebox.showerror("错误", detail)))
 
             threading.Thread(target=worker, daemon=True).start()
 
@@ -170,10 +170,17 @@ if ctk is not None:
                         ),
                     )
                 )
+                if not res.ok:
+                    raise ValueError("数据包校验失败，未覆盖原文件。\n" + self._pak_errors(res))
                 self.after(0, lambda: self.convert_log.insert("end", f"完成: ok={res.ok}, entries={res.total_entries}\n"))
                 return f"PAK 构建完成 ({res.total_entries} 文件)"
 
             self._run_bg("正在转换 Steam 资源…", run)
+
+        @staticmethod
+        def _pak_errors(res) -> str:
+            errors = res.runtime_errors + res.missing_entries + res.size_mismatches + res.non_stored_entries
+            return "\n".join(errors[:8])
 
         def _verify_pak(self) -> None:
             def run() -> str:
@@ -185,7 +192,9 @@ if ctk is not None:
                         f"校验结果 ok={res.ok}, files={res.total_entries}, csv_rows={res.checked_csv_rows}, missing={len(res.missing_entries)}, mismatch={len(res.size_mismatches)}\n",
                     ),
                 )
-                return "校验通过" if res.ok else "发现异常条目"
+                if not res.ok:
+                    raise ValueError("请用新版转换器重新生成 dd_assets.pak。\n" + self._pak_errors(res))
+                return "校验通过"
 
             self._run_bg("正在逐条核验 filelist.csv…", run)
 

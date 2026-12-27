@@ -83,9 +83,29 @@ def patch_wicked_smali(project: Path):
     out_reg = m_apk.group(2)
     replacement = (
         "invoke-static {p0}, Ldev/torcharchive/game/PakMount;->resolvePakPath(Landroid/content/Context;)Ljava/lang/String;\n\n"
-        f"    move-result-object {out_reg}"
+        f"    move-result-object {out_reg}\n\n"
+        f"    if-nez {out_reg}, :torch_pak_ready\n"
+        "    :torch_pak_failed\n"
+        "    const/4 p1, 0x0\n"
+        "    sput-boolean p1, Lru/darkest/port/NxActivity;->starting:Z\n"
+        "    invoke-virtual {p0}, Lru/darkest/port/NxActivity;->finish()V\n"
+        "    return-void\n\n"
+        "    :torch_pak_ready"
     )
     on_create = on_create[: m_apk.start()] + replacement + on_create[m_apk.end() :]
+
+    # A Java-readable archive can still be rejected by the native ZIP reader.
+    # Reuse p1 only after the count has been saved and before it is overwritten.
+    count_store = "sput p1, Lru/darkest/port/NxActivity;->apkFiles:I"
+    if on_create.count(count_store) != 1:
+        raise ValueError("Could not locate nxApk result in NxActivity.onCreate")
+    on_create = on_create.replace(
+        count_store,
+        count_store + "\n\n"
+        "    invoke-static {p0, p1}, Ldev/torcharchive/game/PakMount;->mountReady(Landroid/content/Context;I)Z\n"
+        "    move-result p1\n"
+        "    if-eqz p1, :torch_pak_failed",
+    )
 
     text = text[:begin] + on_create + text[end:]
 

@@ -1,8 +1,10 @@
 package dev.torcharchive.game;
 
 import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Process;
 import android.util.Log;
 
@@ -13,6 +15,8 @@ import java.util.List;
  */
 public final class NxProcessControl {
     private static final String TAG = "TorchArchive";
+    private static final String SESSION = "torch-nx-session";
+    private static final String START_TIME = "started_at";
     public static final String NX_ACTIVITY = "ru.darkest.port.NxActivity";
 
     private NxProcessControl() {}
@@ -24,6 +28,7 @@ public final class NxProcessControl {
     public static boolean stopGameProcess(Context context) {
         int pid = findNxPid(context);
         if (pid <= 0) return false;
+        context.getSharedPreferences(SESSION, Context.MODE_PRIVATE).edit().remove(START_TIME).apply();
         Log.i(TAG, "Stopping :nx process pid=" + pid);
         Process.killProcess(pid);
         long deadline = System.currentTimeMillis() + 650;
@@ -43,12 +48,42 @@ public final class NxProcessControl {
         Intent intent = new Intent();
         intent.setClassName(context.getPackageName(), NX_ACTIVITY);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        long startedAt = System.currentTimeMillis();
         context.startActivity(intent);
+        context.getSharedPreferences(SESSION, Context.MODE_PRIVATE).edit().putLong(START_TIME, startedAt).apply();
     }
 
     public static void restartAndLaunchGame(Context context) {
         stopGameProcess(context);
         launchGame(context);
+    }
+
+    /** Only report an abnormal exit of the game started by this launcher. */
+    public static String lastExitDetail(Context context) {
+        if (Build.VERSION.SDK_INT < 30) return "";
+        long since = context.getSharedPreferences(SESSION, Context.MODE_PRIVATE).getLong(START_TIME, 0);
+        if (since == 0) return "";
+        String pkg = context.getPackageName();
+        try {
+            ActivityManager am = context.getSystemService(ActivityManager.class);
+            if (am == null) return "";
+            for (ApplicationExitInfo exit : am.getHistoricalProcessExitReasons(pkg, 0, 10)) {
+                if (!(pkg + ":nx").equals(exit.getProcessName()) || exit.getTimestamp() < since) continue;
+                return switch (exit.getReason()) {
+                    case ApplicationExitInfo.REASON_CRASH_NATIVE -> "原生代码崩溃，状态码 " + exit.getStatus();
+                    case ApplicationExitInfo.REASON_CRASH -> "应用异常";
+                    case ApplicationExitInfo.REASON_ANR -> "进程无响应";
+                    case ApplicationExitInfo.REASON_LOW_MEMORY -> "系统内存不足";
+                    case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "初始化失败";
+                    case ApplicationExitInfo.REASON_SIGNALED -> "收到系统信号 " + exit.getStatus();
+                    case ApplicationExitInfo.REASON_EXIT_SELF -> exit.getStatus() == 0 ? "" : "退出码 " + exit.getStatus();
+                    default -> "";
+                };
+            }
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "Cannot read :nx exit history", unavailable);
+        }
+        return "";
     }
 
     private static int findNxPid(Context context) {

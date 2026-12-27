@@ -13,13 +13,19 @@ from .dson import is_dson, parse_dson, read_applied_mods
 
 APP_ID = "262060"
 
+# Steam directory names may have a numeric prefix. The runtime identifies
+# each supported DLC by the slug in its dlc_info.csv, not by that number.
 DLC_MAP = {
-    "445700_musketeer": "dlc_the_musketeer",
-    "580100_crimson_court": "dlc_the_crimson_court",
-    "702540_shieldbreaker": "dlc_the_shieldbreaker",
-    "735730_color_of_madness": "dlc_the_color_of_madness",
-    "2445510_fires_edge": "dlc_the_fire_s_edge",
+    "musketeer": "dlc_the_musketeer",
+    "crimson_court": "dlc_the_crimson_court",
+    "shieldbreaker": "dlc_the_shieldbreaker",
+    "color_of_madness": "dlc_the_color_of_madness",
+    "fires_edge": "dlc_the_fire_s_edge",
 }
+
+
+def runtime_dlc(folder: str) -> Optional[str]:
+    return DLC_MAP.get(re.sub(r"^[0-9]+_", "", folder.lower()))
 
 
 @dataclass

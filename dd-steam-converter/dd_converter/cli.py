@@ -26,7 +26,7 @@ from .save_editor import (
     update_hero,
     write_estate,
 )
-from .steam_detect import detect_steam
+from .steam_detect import detect_steam, runtime_dlc
 
 
 def cmd_detect(args: argparse.Namespace) -> int:
@@ -35,6 +35,8 @@ def cmd_detect(args: argparse.Namespace) -> int:
     print(f"Game Dir     : {env.game_dir}")
     print(f"Workshop Dir : {env.workshop_dir}")
     print(f"DLCs ({len(env.dlcs)})   : {list(env.dlcs.keys())}")
+    for folder in env.dlcs:
+        print(f"  {folder} -> {runtime_dlc(folder) or 'skipped (no Android runtime mapping)'}")
     print(f"Mods ({len(env.mods)})   : {len(env.mods)} installed")
     print(f"Save Profiles: {len(env.save_profiles)}")
     for p in env.save_profiles:
@@ -69,13 +71,15 @@ def cmd_convert(args: argparse.Namespace) -> int:
             progress_cb=progress,
         )
     )
-    print(f"PAK built: {args.output} ({res.total_entries} files, {res.total_bytes / 1048576:.2f} MB)")
     print(f"Verification ok={res.ok}, checked CSV rows={res.checked_csv_rows}")
     if not res.ok:
+        print("PAK was not saved. Check the Steam installation and rebuild with the updated converter.")
+        print("Runtime:", res.runtime_errors)
         print("Non-stored:", res.non_stored_entries)
         print("Missing:", res.missing_entries)
         print("Mismatches:", res.size_mismatches)
         return 1
+    print(f"PAK built: {args.output} ({res.total_entries} files, {res.total_bytes / 1048576:.2f} MB)")
     return 0
 
 
@@ -89,6 +93,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         "non_stored_sample": res.non_stored_entries,
         "missing_sample": res.missing_entries,
         "size_mismatches_sample": res.size_mismatches,
+        "runtime_errors": res.runtime_errors,
         "manifest": res.manifest,
     }, indent=2, ensure_ascii=False))
     return 0 if res.ok else 1
@@ -262,7 +267,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--workers", type=int, default=8)
     c.set_defaults(func=cmd_convert)
 
-    v = sub.add_parser("verify", help="Verify dd_assets.pak ZIP_STORED flags & every filelist.csv byte size")
+    v = sub.add_parser("verify", help="Verify native ZIP compatibility, startup assets, filelists, DLCs and CRCs")
     v.add_argument("pak", type=Path)
     v.set_defaults(func=cmd_verify)
 

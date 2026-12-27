@@ -14,6 +14,28 @@ pip install -r requirements.txt
 
 > **推荐画质增强（可选）**：从 [ARM-software/astc-encoder](https://github.com/ARM-software/astc-encoder/releases) 下载对应平台的 `astcenc-avx2.exe`（或 `astcenc`）放入 `dd-steam-converter/bin/` 或加入系统 `PATH`。转换器会自动发现并优先使用官方 `astcenc` 编码（51–55 dB PSNR，接近无损）；未安装时自动回落至内置 NumPy ASTC 4×4 编码器（41–44 dB PSNR）。
 
+## 启动画面后返回启动器
+
+如果 v2.3.2 使用旧数据包时在启动画面后退出，请先更新转换器和依赖，在 `dd-steam-converter` 目录运行以下命令。外部数据包与 APK 分开存放，覆盖安装 APK 不能补回缺失的文件。
+
+```powershell
+python -m pip install -r requirements.txt
+python run.py verify "..\dist\dd_assets.pak"
+```
+
+若校验失败，检查 Steam 游戏目录是否完整，然后重新生成并在启动器内导入。转换器先检查临时包，全部通过后才替换目标文件。
+
+```powershell
+python run.py detect
+python run.py convert --output "..\dist\dd_assets.pak"
+```
+
+- `missing_sample` 会列出缺失的文件或清单行。旧转换器可能遗漏 `svn_revision.txt`、`pin`、`steam_appid.txt`、内置模组预览图或过场视频。转换器优先调用系统 FFmpeg，再尝试 `imageio-ffmpeg`。
+- `runtime_errors` 会列出 ZIP64、重复条目、DLC 清单不一致或 CRC 错误。运行时需要不压缩的 ZIP32 包，建议使用默认 DDS 纹理并将包体控制在 4 GiB 以下。
+- `detect` 列出 Steam 目录及其映射。转换器支持 `musketeer`、`crimson_court`、`shieldbreaker`、`color_of_madness` 和 `fires_edge`，可识别不同的数字前缀。当前运行时没有 `arena_mp`，转换时会跳过它。未安装的 DLC 不会留下单独的覆盖文件。
+
+如果新版校验通过后仍然退出，请查看启动页显示的上次异常退出信息。Android 11 以上系统提供记录时，启动器会显示游戏进程的退出类型或状态码，方便反馈。
+
 ## 模块结构
 
 | 模块文件 | 用途说明 |
@@ -30,6 +52,7 @@ pip install -r requirements.txt
 | [content_modifier.py](dd_converter/content_modifier.py) | 非破坏性内容规则覆盖 Mod（`torch_content_modifier`）生成器 |
 | [cli.py](dd_converter/cli.py) / [gui.py](dd_converter/gui.py) | 命令行调度与余烬主题桌面图形界面 |
 | [tests/test_converter.py](tests/test_converter.py) | Python 自动化单元测试与真实存档回归集 |
+| [tests/test_pak_runtime.py](tests/test_pak_runtime.py) | 启动资源、DLC 范围及数据包校验回归测试 |
 
 ## 常用命令
 

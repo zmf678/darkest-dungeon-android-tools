@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import zipfile
 
-zipfile.ZIP64_LIMIT = 0xFFFFFFFF - 1
+from .zip32 import open_zip32
 
 
 def bundle_standalone_apk(
@@ -30,9 +30,7 @@ def bundle_standalone_apk(
     with tempfile.TemporaryDirectory(prefix="dd-a1-apk-") as td:
         work = Path(td)
         unsigned = work / "unsigned.apk"
-        with zipfile.ZipFile(shell_apk, "r") as sh, zipfile.ZipFile(pak_path, "r") as pk, zipfile.ZipFile(
-            unsigned, "w", allowZip64=True
-        ) as out:
+        with zipfile.ZipFile(shell_apk) as sh, zipfile.ZipFile(pak_path) as pk, open_zip32(unsigned) as out:
             for info in sh.infolist():
                 if info.filename.startswith("META-INF/") or info.filename.startswith("assets/nx/"):
                     continue
