@@ -1,0 +1,54 @@
+name: Issue 1 lab APK
+on:
+  push:
+    branches: [test/issue-1-skip-intro]
+    paths:
+      - 'app/**'
+      - 'game-patch/test/**'
+      - 'tools/intro-trial/**'
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare isolated build tools
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://services.gradle.org/distributions/gradle-9.5.0-bin.zip -o gradle.zip
+          echo "553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746  gradle.zip" | sha256sum -c -
+          unzip -q gradle.zip
+          curl -fsSL --retry 3 https://github.com/iBotPeaches/Apktool/releases/download/v2.12.1/apktool_2.12.1.jar -o apktool.jar
+          echo "66cf4524a4a45a7f56567d08b2c9b6ec237bcdd78cee69fd4a59c8a0243aeafa  apktool.jar" | sha256sum -c -
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - name: Check intro handling and build the lab shell
+        run: |
+          bash tools/intro-trial/check.sh
+          "$RUNNER_TEMP/gradle-9.5.0/bin/gradle" --no-daemon -ParchiveLab=true :app:assembleDebug
+      - name: Assemble the lab APK with its temporary debug key
+        run: |
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          ndk="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          test -n "$ndk"
+          python3 launcher-build.py switch-runtime/wicked-runtime-shell.apk dist/Torch-SkipIntro-Lab.apk \
+            --lab --jdk "$JAVA_HOME" --build-tools "$bt" --ndk "$ndk" \
+            --shell-apk app/build/outputs/apk/debug/app-debug.apk --apktool "$RUNNER_TEMP/apktool.jar" \
+            --keystore "$HOME/.android/debug.keystore" --key-alias androiddebugkey --key-password pass:android
+          "$bt/aapt" dump badging dist/Torch-SkipIntro-Lab.apk > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='dev.torcharchive.ddgame.lab'" "$RUNNER_TEMP/badging.txt"
+          cd dist
+          sha256sum Torch-SkipIntro-Lab.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Torch-SkipIntro-Lab
+          path: |
+            dist/Torch-SkipIntro-Lab.apk
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
