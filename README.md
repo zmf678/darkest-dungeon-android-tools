@@ -32,7 +32,7 @@
    python dd-steam-converter\run.py convert --output "dist\dd_assets.pak"
    python dd-steam-converter\run.py verify "dist\dd_assets.pak"
    ```
-   如果 v2.3.2 在启动画面结束后返回启动器，请先用新版转换器复查旧包。旧版校验可能漏掉缺失的启动文件和视频。若检查失败，请重新转换并导入，详见[启动闪退排查](dd-steam-converter/README.md#启动画面后返回启动器)。
+   如果在两次 Logo 后、开场视频前返回启动器，转换器 2.0.2 可将旧包过场音轨修复为 48 kHz 双声道，保留现有画面和贴图。继续使用 v2.3.3 APK，重新导入修复包即可。命令和缺失文件的处理方法见[启动闪退排查](dd-steam-converter/README.md#启动画面后返回启动器)。
 2. **（可选）打包个人 Steam 存档与创意工坊 Mod**：
    ```powershell
    python dd-steam-converter\run.py migrate --output "dist\steam-migration.zip"

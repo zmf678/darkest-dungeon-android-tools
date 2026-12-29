@@ -48,8 +48,11 @@ python dd-steam-converter\run.py detect
 # 2. 从正版 Steam 资源转换生成单文件数据包 dd_assets.pak（ZIP_STORED + ASTC 4x4 + 自动重建清单）
 python dd-steam-converter\run.py convert --output "dist\dd_assets.pak"
 
-# 3. 校验 ZIP32、压缩方式、启动资源、DLC 覆盖范围、清单字节数及 CRC
+# 3. 校验 ZIP32、压缩方式、启动资源、过场视频轨道、DLC 覆盖范围、清单字节数及 CRC
 python dd-steam-converter\run.py verify "dist\dd_assets.pak"
+
+# 旧包仅过场音频不兼容时，保留画面和贴图，另存修复包并自动校验
+python dd-steam-converter\run.py repair-videos "dist\rebuilt\dd_assets.pak" --output "dist\fixed\dd_assets.pak"
 
 # 4. 打包 Steam 存档（自动将 Steam Mod 标识转为本地 mod）及关联创意工坊 Mod
 python dd-steam-converter\run.py migrate --output "dist\steam-migration.zip"
@@ -70,7 +73,7 @@ python -m unittest discover -s dd-steam-converter\tests -v
 - 当本机存在 Steam `profile_0` 时，执行全目录二进制 DSON 无损往返校验与 `Steam → mod` 转换校验；
 - `dds_encoder` 的 ASTC 4×4 块级精确编码验证；
 - `migration`、`save_editor`（钱包/英雄嵌套 DSON/饰品/建筑/原始字段）与 `content_modifier` 端到端测试。
-- [test_pak_runtime.py](../dd-steam-converter/tests/test_pak_runtime.py) 覆盖缺失启动资源、视频转码、DLC 映射、孤立补丁、ZIP64、CRC 和失败时保留旧包。
+- [test_pak_runtime.py](../dd-steam-converter/tests/test_pak_runtime.py) 覆盖缺失启动资源、视频转码、DLC 映射、孤立补丁、ZIP64、CRC 和失败时保留旧包。使用 FFmpeg 生成短小的黑屏静音样例，检查 44.1 kHz 和单声道拦截、音频修复、画面数据保留及多层清单更新。
 
 ### 3.2 Java 主机端校验（`game-patch/test/`）
 

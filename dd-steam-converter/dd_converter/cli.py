@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
+import zipfile
 from typing import List, Optional
 
 from .adb_push import list_devices, push_to_device
 from .apk_bundler import bundle_standalone_apk
 from .content_modifier import MOD_ID, ModifierConfig, generate_content_mod, pack_mod_zip
 from .migration import build_migration_zip
-from .pak_builder import BuildOptions, build_pak, default_switch_diff_path, verify_pak
+from .pak_builder import BuildOptions, VerifyResult, build_pak, default_switch_diff_path, repair_videos, verify_pak
 from .save_editor import (
     add_trinket,
     batch_improve_heroes,
@@ -84,7 +86,23 @@ def cmd_convert(args: argparse.Namespace) -> int:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    res = verify_pak(args.pak)
+    return _print_verification(verify_pak(args.pak))
+
+
+def cmd_repair_videos(args: argparse.Namespace) -> int:
+    try:
+        res = repair_videos(args.pak, args.output, report=lambda line: print(line, flush=True))
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        print(f"PAK was not saved: {exc}", file=sys.stderr)
+        return 1
+    if res.ok:
+        print(f"Verified PAK saved to {args.output}")
+    else:
+        print("PAK was not saved. Rebuild from Steam if the source PAK is damaged.", file=sys.stderr)
+    return _print_verification(res)
+
+
+def _print_verification(res: VerifyResult) -> int:
     print(json.dumps({
         "ok": res.ok,
         "total_entries": res.total_entries,
@@ -94,6 +112,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         "missing_sample": res.missing_entries,
         "size_mismatches_sample": res.size_mismatches,
         "runtime_errors": res.runtime_errors,
+        "video_audio": {name: asdict(track) for name, track in res.video_audio.items()},
         "manifest": res.manifest,
     }, indent=2, ensure_ascii=False))
     return 0 if res.ok else 1
@@ -267,9 +286,14 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--workers", type=int, default=8)
     c.set_defaults(func=cmd_convert)
 
-    v = sub.add_parser("verify", help="Verify native ZIP compatibility, startup assets, filelists, DLCs and CRCs")
+    v = sub.add_parser("verify", help="Check native ZIP compatibility, startup assets, movies, filelists, DLCs and CRCs")
     v.add_argument("pak", type=Path)
     v.set_defaults(func=cmd_verify)
+
+    repair = sub.add_parser("repair-videos", help="Fix cutscene audio in an existing PAK without re-encoding video or textures")
+    repair.add_argument("pak", type=Path, help="Original converter PAK")
+    repair.add_argument("--output", type=Path, required=True, help="Separate output PAK")
+    repair.set_defaults(func=cmd_repair_videos)
 
     m = sub.add_parser("migrate", help="Bundle Steam saves (Steam->mod) & Workshop mods into steam-migration.zip")
     m.add_argument("--output", type=Path, required=True)

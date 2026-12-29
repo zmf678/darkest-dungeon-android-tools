@@ -16,7 +16,24 @@ pip install -r requirements.txt
 
 ## 启动画面后返回启动器
 
-如果 v2.3.2 使用旧数据包时在启动画面后退出，请先更新转换器和依赖，在 `dd-steam-converter` 目录运行以下命令。外部数据包与 APK 分开存放，覆盖安装 APK 不能补回缺失的文件。
+### 两次 Logo 后、开场视频前退出
+
+如果使用启动器 v2.3.3 和转换器 2.0.1，旧版校验即使显示 `ok=true`，过场音轨也可能不兼容。[Issue #1 的日志](https://github.com/zmf678/darkest-dungeon-android-tools/issues/1#issuecomment-8156161107)显示打开 `house_of_ruin.mp4` 后播放器尚未初始化就开始播放。本地旧包中的开场和旧路视频为 44.1 kHz，运行时要求 48 kHz 双声道。
+
+**保留 v2.3.3 APK 和原包**。更新到转换器 2.0.2，在 `dd-steam-converter` 目录运行以下命令。示例沿用 v2.3.3 的 `dist/rebuilt` 路径，若旧包存放在别处，请替换输入路径。
+
+```powershell
+python -m pip install -r requirements.txt
+python run.py repair-videos "../dist/rebuilt/dd_assets.pak" --output "../dist/fixed/dd_assets.pak"
+```
+
+也可运行 `python run.py gui`，点击「修复旧包过场音频」，选择原包并另存到其他目录。目标盘需留出约一个完整数据包的空间。工具会检查原包，只重编码不兼容的音轨，保留 H.264 画面、贴图和 DLC，并同步更新各层清单。音轨全部兼容时会原样复制。新包通过校验后才会写入目标路径。
+
+确认输出中 `ok` 为 `true`，`video_audio` 中各项均为 `sample_rate: 48000`、`channels: 2`。将 **`dist/fixed/dd_assets.pak`** 传到手机，在启动器的「启动」页重新导入，先不开 Mod 测试开场和主菜单。无需重装 APK 或重新编码贴图。
+
+### 缺少文件或数据包损坏
+
+若校验提示缺失文件、清单错误或 CRC 损坏，请从完整的正版 Steam 目录重新转换。外部数据包与 APK 分开存放，覆盖安装 APK 不能补回缺失的文件。可先在 `dd-steam-converter` 目录单独校验原包。
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -31,7 +48,7 @@ python run.py convert --output "..\dist\dd_assets.pak"
 ```
 
 - `missing_sample` 会列出缺失的文件或清单行。旧转换器可能遗漏 `svn_revision.txt`、`pin`、`steam_appid.txt`、内置模组预览图或过场视频。转换器优先调用系统 FFmpeg，再尝试 `imageio-ffmpeg`。
-- `runtime_errors` 会列出 ZIP64、重复条目、DLC 清单不一致或 CRC 错误。运行时需要不压缩的 ZIP32 包，建议使用默认 DDS 纹理并将包体控制在 4 GiB 以下。
+- `runtime_errors` 会列出视频轨道、ZIP64、重复条目、DLC 清单不一致或 CRC 错误。运行时需要不压缩的 ZIP32 包，建议使用默认 DDS 纹理并将包体控制在 4 GiB 以下。
 - `detect` 列出 Steam 目录及其映射。转换器支持 `musketeer`、`crimson_court`、`shieldbreaker`、`color_of_madness` 和 `fires_edge`，可识别不同的数字前缀。当前运行时没有 `arena_mp`，转换时会跳过它。未安装的 DLC 不会留下单独的覆盖文件。
 
 如果新版校验通过后仍然退出，请查看启动页显示的上次异常退出信息。Android 11 以上系统提供记录时，启动器会显示游戏进程的退出类型或状态码，方便反馈。
@@ -45,6 +62,7 @@ python run.py convert --output "..\dist\dd_assets.pak"
 | [dson.py](dd_converter/dson.py) | 无损二进制 DSON（`0x0000B101`）解析/序列化与 Red Hook 哈希 `dd_hash()` |
 | [dds_encoder.py](dd_converter/dds_encoder.py) | 双引擎 ASTC 4×4 编码器（优先 ARM `astcenc`，内置 NumPy 向量化编码回落） |
 | [pak_builder.py](dd_converter/pak_builder.py) | 生成及逐条校验 `dd_assets.pak`（`ZIP_STORED`、保留 LUT PNG、精确重建清单） |
+| [cutscenes.py](dd_converter/cutscenes.py) | 用 FFmpeg 转换或修复过场音轨，用 PyAV 检查 MP4 中的实际轨道 |
 | [migration.py](dd_converter/migration.py) | 打包 Steam 存档（`Steam → mod`）与创意工坊 Mod 为 `steam-migration.zip` |
 | [adb_push.py](dd_converter/adb_push.py) | ADB 设备发现、安装启动器 APK、推送 `dd_assets.pak` 与 Mod 目录 |
 | [apk_bundler.py](dd_converter/apk_bundler.py) | A1 模式：将薄壳 APK 与 `dd_assets.pak` 合并为单 APK 并执行 16 KB 对齐签名 |

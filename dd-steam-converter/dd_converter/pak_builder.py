@@ -9,12 +9,12 @@ import json
 from pathlib import Path
 import shutil
 import struct
-import subprocess
 import tempfile
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, Container, Dict, List, Optional, Set, Tuple
 import zipfile
 
 from . import __version__
+from .cutscenes import AudioTrack, encode_movie, inspect_movie
 from .dds_encoder import png_bytes_to_dds
 from .steam_detect import runtime_dlc
 from .zip32 import open_zip32
@@ -109,6 +109,7 @@ class VerifyResult:
     size_mismatches: List[str] = field(default_factory=list)
     manifest: Optional[dict] = None
     runtime_errors: List[str] = field(default_factory=list)
+    video_audio: Dict[str, AudioTrack] = field(default_factory=dict)
 
 
 def _fsb5_mode(raw: bytes) -> Optional[int]:
@@ -127,32 +128,6 @@ def _find_ffmpeg() -> Optional[str]:
         return imageio_ffmpeg.get_ffmpeg_exe()
     except (ImportError, RuntimeError, OSError):
         return None
-
-
-def _ffmpeg_ogv_to_mp4(ogv_path: Path, ffmpeg: str) -> bytes:
-    with tempfile.TemporaryDirectory(prefix="dd-vid-") as td:
-        out_mp4 = Path(td) / (ogv_path.stem + ".mp4")
-        subprocess.run(
-            [
-                ffmpeg,
-                "-y",
-                "-i",
-                str(ogv_path),
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-movflags",
-                "+faststart",
-                str(out_mp4),
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        return out_mp4.read_bytes()
 
 
 def _parse_filelist_rows(raw_csv: bytes) -> List[Tuple[str, str, int]]:
@@ -429,7 +404,7 @@ def _write_pak(opts: BuildOptions, temp_pak: Path, report: Callable[[str, int, i
                 if kind == "dds":
                     return arc, png_bytes_to_dds(src_path, prefer_texconv=True)
                 if kind == "video":
-                    return arc, _ffmpeg_ogv_to_mp4(src_path, ffmpeg) if ffmpeg else base_zf.read(arc)
+                    return arc, encode_movie(src_path, ffmpeg) if ffmpeg else base_zf.read(arc)
                 raise ValueError(f"Unknown conversion: {kind}")
 
             completed = 0
@@ -496,16 +471,119 @@ def verify_pak(pak_path: Path) -> VerifyResult:
     if not pak_path.is_file():
         raise FileNotFoundError(f"PAK not found: {pak_path}")
     try:
-        return _verify_archive(pak_path)
+        result = _verify_archive(pak_path)
+        for name, audio in result.video_audio.items():
+            if not audio.compatible:
+                result.ok = False
+                result.runtime_errors.append(
+                    f"{name}: AAC {audio.sample_rate} Hz, {audio.channels} ch. "
+                    "Expected 48000 Hz stereo. Run repair-videos or reconvert."
+                )
+        return result
     except (zipfile.BadZipFile, ValueError, NotImplementedError) as error:
         return VerifyResult(False, 0, 0, 0, runtime_errors=[f"Unreadable PAK or manifest: {error}"])
 
 
+def _filelist_target(csv_name: str, rel: str, entries: Container[str]) -> str:
+    path = csv_name[:-len("filelist.csv")] + rel
+    if path not in entries:
+        if csv_name == OVERLAY + "filelist.csv":
+            return ROMFS + rel
+        if csv_name.startswith(OVERLAY + "aoc/"):
+            return path.replace(OVERLAY, "assets/nx/", 1)
+    return path
+
+
+def _update_movie_sizes(csv_name: str, data: bytes, entries: Container[str],
+                        replacements: Dict[str, bytes]) -> bytes:
+    # The same movie can be listed in the base, overlay, DLC and feature CSVs.
+    # Keep aliases, row order, line endings and unrelated rows byte-for-byte.
+    lines = data.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        fields = line.split(b",")
+        if len(fields) < 3:
+            continue
+        rel = (fields[1].strip() or fields[0].strip()).decode("utf-8", errors="replace")
+        target = _filelist_target(csv_name, rel, entries)
+        if target in replacements:
+            fields[2] = fields[2].replace(fields[2].strip(), str(len(replacements[target])).encode(), 1)
+            lines[index] = b",".join(fields)
+    return b"".join(lines)
+
+
+def _write_repaired_pak(source: zipfile.ZipFile, temp_pak: Path, manifest: dict,
+                        replacements: Dict[str, bytes]) -> None:
+    manifest_name = "assets/nx/pak-manifest.json"
+    entries = set(source.namelist())
+    with open_zip32(temp_pak) as target:
+        for entry in source.infolist():
+            name = entry.filename
+            if name == manifest_name:
+                continue
+            if name in replacements:
+                _write_stored_bytes(target, name, replacements[name])
+            elif name.startswith("assets/nx/") and name.endswith("/filelist.csv"):
+                rows = _update_movie_sizes(name, source.read(entry), entries, replacements)
+                _write_stored_bytes(target, name, rows)
+            else:
+                with source.open(entry) as src, target.open(name, "w") as dst:
+                    shutil.copyfileobj(src, dst, 4 * 1024 * 1024)
+        files = [i for i in target.infolist() if not i.is_dir()]
+        updated = dict(manifest, converter_version=__version__,
+                       built_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                       total_files=len(files), total_bytes=sum(i.file_size for i in files))
+        _write_stored_bytes(target, manifest_name, json.dumps(updated, indent=2).encode())
+
+
+def repair_videos(pak_path: Path, output: Path, report: Callable[[str], None] = print) -> VerifyResult:
+    """Fix audio in an intact converter PAK without re-encoding textures or video."""
+    if pak_path.resolve() == output.resolve() or (output.exists() and pak_path.samefile(output)):
+        raise ValueError("Choose a different output path to preserve the original PAK.")
+    report("Checking source PAK, CRCs and video tracks...")
+    before = _verify_archive(pak_path)
+    if not before.ok:
+        return before
+    if before.manifest is None:
+        raise ValueError("Missing converter manifest. Rebuild the PAK from Steam.")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".dd-repair-") as td:
+        temp_pak = Path(td) / "dd_assets.pak"
+        replacements: Dict[str, bytes] = {}
+        with zipfile.ZipFile(pak_path) as source:
+            for name, audio in before.video_audio.items():
+                if audio.compatible:
+                    continue
+                ffmpeg = _find_ffmpeg()
+                if not ffmpeg:
+                    raise ValueError("Missing FFmpeg. Install imageio-ffmpeg or add ffmpeg to PATH.")
+                report(f"{name}: {audio.sample_rate} Hz, {audio.channels} ch -> 48000 Hz stereo")
+                movie = Path(td) / "source.mp4"
+                with source.open(name) as src, movie.open("wb") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+                replacements[name] = encode_movie(movie, ffmpeg, copy_video=True)
+
+            if replacements:
+                report("Copying original resources and updating filelists...")
+                _write_repaired_pak(source, temp_pak, before.manifest, replacements)
+            else:
+                report("Audio already compatible. Copying the original PAK unchanged.")
+                shutil.copyfile(pak_path, temp_pak)
+
+        report("Verifying output PAK...")
+        result = verify_pak(temp_pak)
+        if result.ok:
+            temp_pak.replace(output)
+        return result
+
+
 def _verify_archive(pak_path: Path) -> VerifyResult:
+    """Validate structure and codecs. Keep repairable audio parameters for the caller."""
     non_stored: List[str] = []
     missing: List[str] = []
     mismatches: List[str] = []
     runtime_errors: List[str] = []
+    video_audio: Dict[str, AudioTrack] = {}
     checked_rows = 0
     manifest: Optional[dict] = None
 
@@ -548,6 +626,7 @@ def _verify_archive(pak_path: Path) -> VerifyResult:
                 runtime_errors.append("DLC manifest does not match the packaged assets and overlays.")
 
         required = ["assets/nx/exefs/main", ROMFS + "filelist.csv", OVERLAY + "filelist.csv"]
+        required.extend(ROMFS + path for path in REQUIRED_ROMFS if path.endswith(".mp4"))
         for dlc in sorted(dlcs):
             root = f"assets/nx/aoc/{dlc}/"
             required.extend((root + "dlc_info.csv", root + "filelist.csv"))
@@ -559,11 +638,6 @@ def _verify_archive(pak_path: Path) -> VerifyResult:
 
         for csv_name in sorted(n for n in infos if n.startswith("assets/nx/") and n.endswith("/filelist.csv")):
             prefix = csv_name[: -len("filelist.csv")]
-            fallback_prefix: Optional[str] = None
-            if csv_name == "assets/nx/overlay/filelist.csv":
-                fallback_prefix = "assets/nx/romfs/"
-            elif csv_name.startswith("assets/nx/overlay/aoc/"):
-                fallback_prefix = prefix.replace("assets/nx/overlay/aoc/", "assets/nx/aoc/")
 
             rows = _parse_filelist_rows(zf.read(csv_name))
             if not rows:
@@ -578,10 +652,8 @@ def _verify_archive(pak_path: Path) -> VerifyResult:
             for vpath, apath, expected_size in rows:
                 checked_rows += 1
                 rel = apath if apath else vpath
-                info = infos.get(prefix + rel)
-                if info is None and fallback_prefix is not None:
-                    info = infos.get(fallback_prefix + rel)
-                key_label = prefix + rel
+                key_label = _filelist_target(csv_name, rel, infos)
+                info = infos.get(key_label)
                 if info is None:
                     missing.append(f"{csv_name} -> {key_label}")
                 elif info.file_size != expected_size:
@@ -592,6 +664,14 @@ def _verify_archive(pak_path: Path) -> VerifyResult:
             damaged = zf.testzip()
             if damaged:
                 runtime_errors.append(f"CRC or local header check failed: {damaged}")
+            else:
+                for name in sorted(infos):
+                    if name.startswith("assets/nx/") and "/video/" in name and name.endswith(".mp4"):
+                        try:
+                            with zf.open(name) as source:
+                                video_audio[name] = inspect_movie(source)
+                        except ValueError as error:
+                            runtime_errors.append(f"{name}: {error}")
 
     ok = not (non_stored or missing or mismatches or runtime_errors)
     return VerifyResult(
@@ -604,4 +684,5 @@ def _verify_archive(pak_path: Path) -> VerifyResult:
         size_mismatches=mismatches[:25],
         manifest=manifest,
         runtime_errors=runtime_errors[:25],
+        video_audio=video_audio,
     )

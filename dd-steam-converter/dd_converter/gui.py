@@ -14,10 +14,11 @@ try:
 except ImportError:
     ctk = None
 
+from . import __version__
 from .adb_push import push_to_device
 from .content_modifier import MOD_ID, ModifierConfig, generate_content_mod, pack_mod_zip
 from .migration import build_migration_zip
-from .pak_builder import BuildOptions, build_pak, default_switch_diff_path, verify_pak
+from .pak_builder import BuildOptions, build_pak, default_switch_diff_path, repair_videos, verify_pak
 from .save_editor import (
     add_trinket,
     batch_improve_heroes,
@@ -63,7 +64,7 @@ if ctk is not None:
     class ConverterApp(ctk.CTk):
         def __init__(self) -> None:
             super().__init__()
-            self.title("暗黑地牢 · Steam 转安卓 & 余烬完整修改器 v2.0")
+            self.title(f"暗黑地牢 · Steam 转安卓 & 余烬完整修改器 v{__version__}")
             self.geometry("980x700")
             self.configure(fg_color=BG)
 
@@ -149,6 +150,7 @@ if ctk is not None:
                 side="left", padx=(0, 8)
             )
             ctk.CTkButton(btn_row, text="校验 .pak 完整性", command=self._verify_pak).pack(side="left", padx=(0, 8))
+            ctk.CTkButton(btn_row, text="修复旧包过场音频", command=self._repair_videos).pack(side="left", padx=(0, 8))
             ctk.CTkButton(btn_row, text="ADB 推送到安卓设备", command=self._push_pak).pack(side="left")
 
         def _pick(self, var: tk.StringVar, is_dir: bool) -> None:
@@ -193,10 +195,35 @@ if ctk is not None:
                     ),
                 )
                 if not res.ok:
-                    raise ValueError("请用新版转换器重新生成 dd_assets.pak。\n" + self._pak_errors(res))
+                    hint = ("请点击「修复旧包过场音频」，另存后导入新包。"
+                            if any(not track.compatible for track in res.video_audio.values())
+                            else "请用新版转换器重新生成 dd_assets.pak。")
+                    raise ValueError(hint + "\n" + self._pak_errors(res))
                 return "校验通过"
 
             self._run_bg("正在逐条核验 filelist.csv…", run)
+
+        def _repair_videos(self) -> None:
+            source = filedialog.askopenfilename(title="选择原来的 dd_assets.pak", filetypes=[("PAK", "*.pak")])
+            if not source:
+                return
+            target = filedialog.asksaveasfilename(title="另存修复包（请选择其他目录）", initialfile="dd_assets.pak",
+                                                  defaultextension=".pak", filetypes=[("PAK", "*.pak")])
+            if not target:
+                return
+
+            def log(line: str) -> None:
+                self.after(0, lambda: self.convert_log.insert("end", line + "\n"))
+
+            def run() -> str:
+                res = repair_videos(Path(source), Path(target), log)
+                if not res.ok:
+                    raise ValueError("未保存修复包，请从 Steam 重新转换。\n" + self._pak_errors(res))
+                self.after(0, lambda: self.out_pak_var.set(target))
+                log(f"校验通过，请重新导入 {target}")
+                return "修复包已通过校验，请重新导入"
+
+            self._run_bg("正在检查并修复过场音频…", run)
 
         def _push_pak(self) -> None:
             self._run_bg("正在通过 ADB 推送到设备…", lambda: (push_to_device(pak_path=Path(self.out_pak_var.get())), "ADB 推送成功")[1])
