@@ -4,8 +4,11 @@ on:
     branches: [test/issue-1-skip-intro]
     paths:
       - 'app/**'
+      - 'game-patch/native/**'
       - 'game-patch/test/**'
+      - 'launcher-build.py'
       - 'tools/intro-trial/**'
+      - '.github/workflows/intro-trial.yml'
 permissions:
   contents: read
 jobs:
@@ -36,12 +39,19 @@ jobs:
           bt="$ANDROID_HOME/build-tools/36.0.0"
           ndk="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           test -n "$ndk"
+          # Gradle's debug keystore location varies between runner images.
+          # Sign only this isolated lab APK with a fresh, disposable key.
+          labkey="$RUNNER_TEMP/intro-lab.p12"
+          keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$labkey" \
+            -alias introtrial -keyalg RSA -keysize 2048 -validity 365 \
+            -storepass android -keypass android -dname "CN=Torch Intro Lab, O=TorchArchive"
           python3 launcher-build.py switch-runtime/wicked-runtime-shell.apk dist/Torch-SkipIntro-Lab.apk \
             --lab --jdk "$JAVA_HOME" --build-tools "$bt" --ndk "$ndk" \
             --shell-apk app/build/outputs/apk/debug/app-debug.apk --apktool "$RUNNER_TEMP/apktool.jar" \
-            --keystore "$HOME/.android/debug.keystore" --key-alias androiddebugkey --key-password pass:android
+            --keystore "$labkey" --key-alias introtrial --key-password pass:android
           "$bt/aapt" dump badging dist/Torch-SkipIntro-Lab.apk > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='dev.torcharchive.ddgame.lab'" "$RUNNER_TEMP/badging.txt"
+          python3 tools/intro-trial/check_apk.py dist/Torch-SkipIntro-Lab.apk
           cd dist
           sha256sum Torch-SkipIntro-Lab.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
