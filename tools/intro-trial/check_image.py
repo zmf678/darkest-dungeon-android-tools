@@ -24,5 +24,16 @@ assert image[0xf18baa:0xf18baa+24] == struct.pack(
         0x94edbc, 0x94f69c, 0x94f318, 0x94f424, 0x94f074, 0x94f800,
         0x94f93c, 0x94f510, 0x94faa8, 0x94f234, 0x94fa10, 0x94f050)))
 print("Checked the pinned runtime and the 12 front-end destinations.")
+# The guest resolves glTexImage2D via eglGetProcAddress. Check that both
+# return addresses still follow a NULL allocation of the expected format.
+for ret, internal, fmt, clear in ((0x8c8a14, 0x8229, 0x1903, 0x8c89ec),
+                                  (0x8c8adc, 0x822b, 0x8227, 0x8c8ad0)):
+    block = struct.unpack_from("<12I", image, ret - 48)
+    assert block[-1] == 0xd63f0100  # blr x8
+    assert 0x52800002 | (internal << 5) in block
+    assert 0x52800006 | (fmt << 5) in block
+    assert struct.unpack_from("<I", image, clear)[0] == 0xf90003ff  # str xzr, [sp]
+assert image[0xe9d482:].startswith(b"glTexImage2D\0")
+print("Checked the two empty NV12 allocation sites.")
 if len(sys.argv) > 1:
     subprocess.run([sys.argv[1]], input=image, check=True)

@@ -32,7 +32,9 @@
    python dd-steam-converter\run.py convert --output "dist\dd_assets.pak"
    python dd-steam-converter\run.py verify "dist\dd_assets.pak"
    ```
-   如果在两次 Logo 后、开场视频前返回启动器，转换器 2.0.2 可将旧包过场音轨修复为 48 kHz 双声道，保留现有画面和贴图。继续使用 v2.3.3 APK，重新导入修复包即可。命令和缺失文件的处理方法见[启动闪退排查](dd-steam-converter/README.md#启动画面后返回启动器)。
+   若已用转换器 2.0.2 生成或修复数据包且开场可正常播放，升级到 [v2.3.4](https://github.com/zmf678/darkest-dungeon-android-tools/releases/tag/v2.3.4) 只需覆盖安装 APK。新版会在等待首帧时将视频纹理初始化为黑色，减少开场短暂绿屏。无需重转或重新导入原包。
+
+   如果在两次 Logo 后返回启动器，请在「启动」页核对当前数据包的转换器版本。点「查看播放器诊断 → 检测开场视频」可查看实际音轨。旧包音轨若为 44.1 kHz，可用转换器 2.0.2 修复为 48 kHz 双声道，再导入修复包。也可选用「兼容模式 · 跳过开场 CG」。详见[启动闪退排查](dd-steam-converter/README.md#启动画面后返回启动器)。
 2. **（可选）打包个人 Steam 存档与创意工坊 Mod**：
    ```powershell
    python dd-steam-converter\run.py migrate --output "dist\steam-migration.zip"

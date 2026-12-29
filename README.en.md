@@ -32,7 +32,9 @@
    python dd-steam-converter\run.py convert --output "dist\dd_assets.pak"
    python dd-steam-converter\run.py verify "dist\dd_assets.pak"
    ```
-   If v2.3.3 exits after the logos, update the converter and its dependencies. Version 2.0.2 checks for the required 48 kHz stereo AAC audio. To repair an existing 2.0.1 package, run the following command from the repository root, adjusting the input path as needed. This preserves the H.264 video and textures. Import the verified file from `dist/fixed` into the existing launcher. If files are missing or damaged, rebuild from Steam.
+   [Launcher v2.3.4](https://github.com/zmf678/darkest-dungeon-android-tools/releases/tag/v2.3.4) initializes empty video textures to black to prevent a green flash before the first decoded frame. If your cutscenes already play correctly, install the APK over the existing launcher and keep your PAK. The launch page shows the mounted converter version and offers an optional intro skip and on-demand video diagnostics.
+
+   If the game exits after the logos, update the converter and its dependencies. Version 2.0.2 checks for the required 48 kHz stereo AAC audio. To repair an existing 2.0.1 package, run the following command from the repository root, adjusting the input path as needed. This preserves the H.264 video and textures. Import the verified file from `dist/fixed` into the existing launcher. If files are missing or damaged, rebuild from Steam.
    ```powershell
    python dd-steam-converter/run.py repair-videos dist/rebuilt/dd_assets.pak --output dist/fixed/dd_assets.pak
    ```

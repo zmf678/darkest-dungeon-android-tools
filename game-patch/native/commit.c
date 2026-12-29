@@ -2,16 +2,19 @@
 #define _XOPEN_SOURCE 700
 
 #include <dlfcn.h>
+#include <GLES3/gl3.h>
 #include <ftw.h>
 #include <jni.h>
 #include <link.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 #include "intro_flow.h"
+#include "video_planes.h"
 
 /* Offsets for the hash-checked Wicked 2.2.2 libddnx.so.
  * All import targets live on the same GOT data page (0x127000), so hooking
@@ -48,6 +51,7 @@ static DlsymFn original_dlsym;
 static EglGetProcFn original_egl_get_proc;
 static SetFrameRateFn real_set_frame_rate;
 static EglPresentationTimeFn real_presentation_time;
+static PFNGLTEXIMAGE2DPROC real_tex_image;
 static int target_fps = 60;
 static int64_t last_pts_ns = 0;
 
@@ -115,9 +119,44 @@ static unsigned int hooked_presentation_time(void *dpy, void *surface, int64_t p
     return fn(dpy, surface, next_ns);
 }
 
+static void GL_APIENTRY __attribute__((noinline))
+movie_tex_image(GLenum target, GLint level, GLint internal, GLsizei width, GLsizei height,
+                GLint border, GLenum format, GLenum type, const void *pixels) {
+    PFNGLTEXIMAGE2DPROC upload = __atomic_load_n(&real_tex_image, __ATOMIC_ACQUIRE);
+    if (!pixels && (internal == GL_R8 || internal == GL_RG8)) {
+        uintptr_t image = *(const uintptr_t *)(ddnx_base + NX_BASE);
+        uintptr_t caller = (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0));
+        int value = image && caller >= image ? movie_plane_value(caller - image, target, level,
+                            internal, border, format, type, pixels) : 0;
+        if (value) {
+            GLint buffer = -1, alignment = 0, row_length = -1, skip_rows = -1, skip_pixels = -1;
+            glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &buffer);
+            glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+            glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row_length);
+            glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skip_rows);
+            glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skip_pixels);
+            size_t bytes = movie_plane_bytes(value, width, height, alignment, buffer,
+                                             row_length, skip_rows, skip_pixels);
+            void *black = bytes ? malloc(bytes) : NULL;
+            if (black) {
+                memset(black, value, bytes);
+                upload(target, level, internal, width, height, border, format, type, black);
+                free(black);
+                return;
+            }
+        }
+    }
+    upload(target, level, internal, width, height, border, format, type, pixels);
+}
+
 static void *hooked_egl_get_proc(const char *procname) {
     void *res = original_egl_get_proc(procname);
-    if (res && procname && strcmp(procname, "eglPresentationTimeANDROID") == 0) {
+    if (res && procname && strcmp(procname, "glTexImage2D") == 0) {
+        __atomic_store_n(&real_tex_image, (PFNGLTEXIMAGE2DPROC)res, __ATOMIC_RELEASE);
+        return (void *)movie_tex_image;
+    }
+    if (res && procname && strcmp(procname, "eglPresentationTimeANDROID") == 0 &&
+        __atomic_load_n(&target_fps, __ATOMIC_ACQUIRE) > 60) {
         __atomic_store_n(&real_presentation_time, (EglPresentationTimeFn)res, __ATOMIC_RELEASE);
         return (void *)hooked_presentation_time;
     }
@@ -215,8 +254,6 @@ Java_dev_torcharchive_game_GameArchive_setNativeTargetFps(JNIEnv *env, jclass ty
     __atomic_store_n(&target_fps, (int)fps, __ATOMIC_RELEASE);
     last_pts_ns = 0;
 
-    if (fps <= 60) return 0;
-
     uintptr_t base = ddnx_base;
     if (!base) {
         dl_iterate_phdr(find_library, &base);
@@ -224,21 +261,23 @@ Java_dev_torcharchive_game_GameArchive_setNativeTargetFps(JNIEnv *env, jclass ty
         ddnx_base = base;
     }
 
-    if (!original_dlsym) {
+    /* The player requests its texture function on 60 Hz devices too.
+     * Keep the frame pacing and ANativeWindow changes exclusive to high refresh. */
+    if (!original_egl_get_proc) {
+        void *egl_proc = dlsym(RTLD_DEFAULT, "eglGetProcAddress");
+        void *saved_egl = NULL;
+        int rc = patch_got_slot(base + EGL_GET_PROC_IMPORT, egl_proc,
+                                (void *)hooked_egl_get_proc, &saved_egl);
+        if (saved_egl) original_egl_get_proc = (EglGetProcFn)saved_egl;
+        if (rc != 0) return 20 + rc;
+    }
+
+    if (fps > 60 && !original_dlsym) {
         void *saved_dlsym = NULL;
         int rc1 = patch_got_slot(base + DLSYM_IMPORT, (void *)dlsym,
                                  (void *)hooked_dlsym, &saved_dlsym);
         if (rc1 != 0) return 10 + rc1;
         original_dlsym = (DlsymFn)saved_dlsym;
-    }
-
-    if (!original_egl_get_proc) {
-        void *egl_proc = dlsym(RTLD_DEFAULT, "eglGetProcAddress");
-        void *saved_egl = NULL;
-        int rc2 = patch_got_slot(base + EGL_GET_PROC_IMPORT, egl_proc,
-                                 (void *)hooked_egl_get_proc, &saved_egl);
-        if (rc2 != 0) return 20 + rc2;
-        original_egl_get_proc = (EglGetProcFn)saved_egl;
     }
 
     return 0;

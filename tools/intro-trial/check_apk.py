@@ -7,7 +7,8 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     assert apk.testzip() is None
     assert not any(name.startswith("assets/nx/") for name in apk.namelist())
     native = apk.read("lib/arm64-v8a/libtorcharchive.so")
-    for marker in (b"Java_dev_torcharchive_game_IntroPlayback_installSkip", b"intro.route="):
+    for marker in (b"Java_dev_torcharchive_game_IntroPlayback_installSkip", b"intro.route=",
+                   b"glTexImage2D", b"glGetIntegerv"):
         assert marker in native, marker
     assert b"media.observers=" not in native
     resources = apk.read("resources.arsc")

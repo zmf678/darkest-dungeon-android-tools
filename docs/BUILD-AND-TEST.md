@@ -39,6 +39,10 @@ gradle --offline :app:assembleDebug :app:lintDebug
 
 输出产物位于 `app\build\outputs\apk\debug\app-debug.apk`。
 
+发布时使用 `:app:assembleRelease :app:lintRelease`，将 `app/build/outputs/apk/release/app-release-unsigned.apk` 作为 `launcher-build.py` 的 `--shell-apk` 输入。指定 `--ndk` 编译本版原生库，沿用旧版签名证书。直接复用旧版原生库会缺少开场跳过和首帧初始化逻辑。
+
+在 Linux 上用 `bash tools/intro-trial/check.sh` 检查开场流程、视频纹理的格式与对齐、异常输入回退、数据包挂载。其他平台可用 `python tools/intro-trial/check_image.py` 核对运行时版本和视频纹理调用位置。合包后用 `python tools/intro-trial/check_apk.py <APK路径>` 检查薄壳内容。
+
 ### 2.2 转换 Steam 正版资源、校验与存档迁移
 
 ```powershell

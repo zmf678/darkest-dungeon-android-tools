@@ -230,6 +230,7 @@ def compile_native_commit(ndk: Path, work: Path) -> Path:
         "-Wl,-z,max-page-size=16384",
         "-Wl,-soname,libtorcharchive.so",
         commit_c,
+        "-lGLESv3",
         "-ldl",
         "-o",
         library,
