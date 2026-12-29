@@ -3,6 +3,8 @@ package dev.torcharchive.dd;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -53,6 +55,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import dev.torcharchive.game.DisplayConfig;
+import dev.torcharchive.game.IntroPlayback;
 import dev.torcharchive.game.ModBridge;
 import dev.torcharchive.game.NxProcessControl;
 import dev.torcharchive.game.PakMount;
@@ -527,12 +530,31 @@ public final class MainActivity extends Activity implements ModifierSection.Host
                         : pak.detail,
                 13, pak.ready ? GREEN : ERROR, Typeface.DEFAULT), 6);
 
+        if (pak.ready && !"UNPACKED_DIR".equals(pak.mode)) {
+            add(launchCard, type("当前数据包 · 转换器版本 " + IntroPlayback.version(pak),
+                    13, MUTED, Typeface.DEFAULT), 4);
+        }
         if (!pak.dlcs.isEmpty()) {
             add(launchCard, type("已含 DLC：" + String.join(" / ", pak.dlcs), 12, GOLD, Typeface.DEFAULT), 6);
         }
         if (!gameExitDetail.isEmpty()) {
             add(launchCard, type("上次游戏异常退出，系统记录为" + gameExitDetail
                     + "。反馈问题时请附上此信息。", 13, ERROR, Typeface.DEFAULT), 8);
+        }
+
+        if (pak.ready) {
+            CheckBox skip = new CheckBox(this);
+            skip.setText(R.string.skip_opening_cg);
+            skip.setTextSize(16);
+            skip.setTextColor(GOLD);
+            skip.setButtonTintList(ColorStateList.valueOf(GOLD));
+            skip.setChecked(IntroPlayback.skip(this));
+            skip.setEnabled(!gameRunning && !busy);
+            skip.setOnCheckedChangeListener((view, checked) -> IntroPlayback.setSkip(this, checked));
+            add(launchCard, skip, 10);
+            add(launchCard, type(gameRunning ? "请先退出游戏，再切换开场模式。"
+                    : "遇到开场闪退时可勾选。只跳过开场，不影响后续剧情视频。",
+                    12, MUTED, Typeface.DEFAULT), 3);
         }
 
         LinearLayout primaryRow = horizontal();
@@ -547,6 +569,9 @@ public final class MainActivity extends Activity implements ModifierSection.Host
         weighted(secondRow, button("选择导入 dd_assets.pak", false, () -> pickFile(PAK_FILE)), true);
         weighted(secondRow, button("刷新状态检测", false, () -> refreshLive(true)), false);
         add(launchCard, secondRow, 8);
+        if (pak.ready || !gameExitDetail.isEmpty()) {
+            add(launchCard, button("查看播放器诊断", false, () -> showIntroReport(false)), 8);
+        }
         root.addView(launchCard);
         add(root, updates.build(), 14);
 
@@ -569,6 +594,30 @@ public final class MainActivity extends Activity implements ModifierSection.Host
                 12, MUTED, Typeface.DEFAULT), 6);
         add(root, overview, 14);
         return root;
+    }
+
+    private void showIntroReport(boolean probe) {
+        perform(probe ? "正在独立检测开场视频和系统解码器…" : "正在读取播放器记录…", () -> {
+            String trace = "最近一次启动\n" + IntroPlayback.report(this);
+            String exit = NxProcessControl.lastExitDetail(this);
+            if (!exit.isEmpty()) trace += "\n" + exit;
+            if (probe) trace += "\n\n" + IntroPlayback.probe(this);
+            return trace;
+        }, trace -> {
+            String hint = probe ? "检测当前包的音视频轨道。candidate 表示系统可选的解码器。"
+                    : "skip=false 表示正常播放。intro.route=1 表示已应用跳过，负值表示未能应用。可单独检测当前包的开场视频。";
+            AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                    .setTitle("播放器诊断")
+                    .setMessage(hint + "\n\n" + trace)
+                    .setPositiveButton("复制诊断", (d, w) -> {
+                        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                        clipboard.setPrimaryClip(ClipData.newPlainText("播放器诊断", trace));
+                        message("已复制本次诊断，可粘贴到问题回复中。");
+                    })
+                    .setNegativeButton("关闭", null);
+            if (!probe) dialog.setNeutralButton("检测开场视频", (d, w) -> showIntroReport(true));
+            dialog.show();
+        });
     }
 
     private View actions() {

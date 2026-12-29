@@ -47,6 +47,7 @@ public final class NxProcessControl {
     public static void launchGame(Context context) {
         Intent intent = new Intent();
         intent.setClassName(context.getPackageName(), NX_ACTIVITY);
+        IntroPlayback.attach(context, intent);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         long startedAt = System.currentTimeMillis();
         context.startActivity(intent);

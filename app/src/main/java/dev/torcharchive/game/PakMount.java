@@ -99,6 +99,10 @@ public final class PakMount {
             mountError(context, info.detail);
             return null;
         }
+        if (!IntroPlayback.prepare(context, info)) {
+            mountError(context, "无法启用开场跳过，请取消勾选后重试。可在启动页查看播放器诊断。");
+            return null;
+        }
         // NxActivity.data() locates the unpacked directory after inspecting the thin APK.
         return "UNPACKED_DIR".equals(info.mode) ? context.getApplicationInfo().sourceDir : info.path;
     }

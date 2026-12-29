@@ -6,16 +6,22 @@
 #include <jni.h>
 #include <link.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#include "intro_flow.h"
 
 /* Offsets for the hash-checked Wicked 2.2.2 libddnx.so.
- * All three hook targets live on the same GOT data page (0x127000), so hooking
+ * All import targets live on the same GOT data page (0x127000), so hooking
  * only toggles PROT_READ <-> PROT_READ|PROT_WRITE and never triggers SELinux execmod.
  */
 static const uintptr_t COMMIT_CALL = 0xab338;
+static const uintptr_t NX_START_IMPORT = 0x127360;
+static const uintptr_t NX_START = 0xa92b4;
+static const uintptr_t NX_BASE = 0x12c528;
+static const uintptr_t NX_SIZE = 0x12c538;
 static const uintptr_t NFTW_IMPORT = 0x127590;
 static const uintptr_t DLSYM_IMPORT = 0x127738;
 static const uintptr_t EGL_GET_PROC_IMPORT = 0x127798;
@@ -35,6 +41,8 @@ static jmethodID after_commit;
 static Walk original_walk;
 static uintptr_t commit_return;
 static uintptr_t ddnx_base;
+static int intro_fd = -1;
+static int (*original_start)(void);
 
 static DlsymFn original_dlsym;
 static EglGetProcFn original_egl_get_proc;
@@ -138,6 +146,40 @@ static int patch_got_slot(uintptr_t slot_addr, void *expected, void *replacement
     if (saved_out) *saved_out = current;
     __atomic_store_n(entry, replacement, __ATOMIC_RELEASE);
     if (mprotect(page, (size_t)page_size, PROT_READ) != 0) return 8;
+    return 0;
+}
+
+/* Called once in :nx after nx_load and before the game thread starts.
+ * The normal launch path never installs this callback or changes media APIs. */
+static int start_without_intro(void) {
+    void *image = *(void **)(ddnx_base + NX_BASE);
+    size_t size = *(size_t *)(ddnx_base + NX_SIZE);
+    int route = intro_route(image, size, 1);
+    if (intro_fd >= 0) dprintf(intro_fd, "intro.route=%d\n", route);
+    int result = route < 0 ? 0 : original_start();
+    if (intro_fd >= 0) {
+        dprintf(intro_fd, "nx.start=%d\n", result);
+        close(intro_fd);
+        intro_fd = -1;
+    }
+    return result;
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_torcharchive_game_IntroPlayback_installSkip(JNIEnv *env, jclass type, jint fd) {
+    (void)env;
+    (void)type;
+    if (!ddnx_base || original_start) return 1;
+    intro_fd = dup(fd);
+    if (intro_fd < 0) return 2;
+    void *expected = (void *)(ddnx_base + NX_START);
+    original_start = (int (*)(void))expected;
+    int rc = patch_got_slot(ddnx_base + NX_START_IMPORT, expected, (void *)start_without_intro, NULL);
+    if (rc) {
+        close(intro_fd);
+        intro_fd = -1;
+        return 10 + rc;
+    }
     return 0;
 }
 

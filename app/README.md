@@ -8,6 +8,14 @@
 
 ## 模块分层与核心类清单
 
+### 主分支的开场设置
+
+「启动」页显示当前已挂载数据包的转换器版本，方便核对是否导入了修复包。开场 CG 默认正常播放。若开场闪退，可在游戏进程退出后勾选「兼容模式 · 跳过开场 CG」，下次启动时生效。这个选项只跳过开场，不修改原包，也不能修复其他视频的音轨。
+
+「查看播放器诊断」显示上次启动使用的数据包和跳过状态。「检测开场视频」单独检查当前包的 `house_of_ruin.mp4`，列出轨道参数和系统提供的候选解码器。检测结果可手动复制，应用不会自动上传。若音轨为 44.1 kHz 或单声道，请先[修复旧包并重新导入](../dd-steam-converter/README.md#启动画面后返回启动器)。
+
+这些设置随主分支源码提供。已发布的 v2.3.3 APK 沿用原有界面。
+
 ### 1. 应用界面与状态层（`src/main/java/dev/torcharchive/dd/`）
 
 | 文件 | 职责说明 |
@@ -25,6 +33,7 @@
 | 文件 | 职责说明 |
 | :--- | :--- |
 | [PakMount.java](src/main/java/dev/torcharchive/game/PakMount.java) | A2-2 外置 `dd_assets.pak` 路径解析、流式导入与清单读取（优先检测 A1 内置资产，其次自定义路径，最后默认 `Android/media/dev.torcharchive.ddgame/dd_assets.pak`） |
+| [IntroPlayback.java](src/main/java/dev/torcharchive/game/IntroPlayback.java) | 开场跳过设置、最近一次启动记录、按需检测当前包的开场视频 |
 | [DisplayConfig.java](src/main/java/dev/torcharchive/game/DisplayConfig.java) | 物理分辨率与支持刷新率探测、4–6 组比例档位生成、60 / 90 / 120 Hz / 自动最高高刷适配与挖孔安全区控制 |
 | [NxProcessControl.java](src/main/java/dev/torcharchive/game/NxProcessControl.java) | 游戏子进程查询、写前安全停机、拉起及重启控制 |
 | [GameArchive.java](src/main/java/dev/torcharchive/game/GameArchive.java) | 游戏进程启动挂钩：恢复中断替换、创建基线快照并注册存档提交自动留档回调 |
