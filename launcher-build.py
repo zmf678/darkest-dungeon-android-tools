@@ -211,7 +211,7 @@ def patch_wicked_smali(project: Path):
     textures.write_text(tex_text, encoding="utf-8")
 
 
-def compile_native_commit(ndk: Path, work: Path) -> Path:
+def compile_native_commit(ndk: Path, work: Path, lab: bool = False) -> Path:
     library = work / "libtorcharchive.so"
     clang_candidates = list((ndk / "toolchains/llvm/prebuilt").glob("*/bin/clang*"))
     clang = next((p for p in clang_candidates if p.name in ("clang.exe", "clang")), None)
@@ -229,7 +229,9 @@ def compile_native_commit(ndk: Path, work: Path) -> Path:
         "-Werror",
         "-Wl,-z,max-page-size=16384",
         "-Wl,-soname,libtorcharchive.so",
+        *(["-DTORCH_INTRO_LAB=1"] if lab else []),
         commit_c,
+        *(["-lmediandk"] if lab else []),
         "-ldl",
         "-o",
         library,
@@ -273,12 +275,14 @@ def run_gradle_shell(args) -> Path:
 
 
 def resolve_native_commit(args, shell_apk: Path, work: Path) -> Path:
+    if args.lab and (not args.ndk or args.native_lib):
+        raise SystemExit("The intro lab requires --ndk to build the matching native bridge.")
     if args.native_lib:
         if not args.native_lib.is_file():
             raise FileNotFoundError(f"Missing --native-lib file: {args.native_lib}")
         return args.native_lib
     if args.ndk:
-        return compile_native_commit(args.ndk, work)
+        return compile_native_commit(args.ndk, work, args.lab)
     with zipfile.ZipFile(shell_apk) as shell:
         lib_entry = "lib/arm64-v8a/libtorcharchive.so"
         if lib_entry in shell.namelist():

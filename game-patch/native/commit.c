@@ -141,6 +141,10 @@ static int patch_got_slot(uintptr_t slot_addr, void *expected, void *replacement
     return 0;
 }
 
+#ifdef TORCH_INTRO_LAB
+#include "intro_lab.h"
+#endif
+
 JNIEXPORT jint JNICALL
 Java_dev_torcharchive_game_GameArchive_installCommitCallback(JNIEnv *env, jclass type) {
     if (original_walk) return 0;

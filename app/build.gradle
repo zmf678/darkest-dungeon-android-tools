@@ -11,9 +11,9 @@ android {
         applicationId lab ? 'dev.torcharchive.ddgame.lab' : 'dev.torcharchive.ddgame'
         minSdk 26
         targetSdk 36
-        versionCode 44
-        versionName '2.3.3'
-        manifestPlaceholders = [archiveLabel: lab ? '暗黑地牢 · 余烬启动器(测试)' : '暗黑地牢 · 余烬启动器']
+        versionCode lab ? 45 : 44
+        versionName lab ? '2.3.3-intro.1' : '2.3.3'
+        manifestPlaceholders = [archiveLabel: lab ? '余烬启动器 · 开场测试' : '暗黑地牢 · 余烬启动器']
     }
 
     compileOptions {

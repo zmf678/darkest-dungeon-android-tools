@@ -99,6 +99,10 @@ public final class PakMount {
             mountError(context, info.detail);
             return null;
         }
+        if (IntroTrial.enabled(context) && !IntroTrial.prepare(context, info)) {
+            mountError(context, "开场测试初始化失败，请返回启动页查看播放器诊断。");
+            return null;
+        }
         // NxActivity.data() locates the unpacked directory after inspecting the thin APK.
         return "UNPACKED_DIR".equals(info.mode) ? context.getApplicationInfo().sourceDir : info.path;
     }
